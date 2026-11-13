@@ -3,7 +3,7 @@ const API_BASE = rawApiUrl
   ? rawApiUrl.replace(/\/api\/?$/, '') + '/api'
   : typeof window !== 'undefined'
     ? `${window.location.origin}/api`
-    : 'http://localhost:5000/api';
+    : 'http://localhost:5001/api';
 
 export const api = {
   async post(endpoint: string, data?: any, token?: string) {

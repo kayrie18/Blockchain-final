@@ -1,0 +1,14 @@
+async function getRisk(tx) {
+  const res = await fetch("http://localhost:5000/predict", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      amount: tx.amount,
+      wallet_age_days: tx.walletAgeDays,
+      tx_last_hour: tx.txLastHour,
+      is_blacklisted: tx.isBlacklisted ? 1 : 0,
+      hour: new Date().getHours()
+    })
+  });
+  return await res.json(); // { risk: "HIGH", confidence: 0.56, ... }
+}

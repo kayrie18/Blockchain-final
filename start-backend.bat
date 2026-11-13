@@ -14,17 +14,17 @@ pushd "%BACKEND_DIR%"
 if not exist .env (
   (
     echo MONGODB_URI=mongodb://127.0.0.1:27017/bbdivs
-    echo JWT_SECRET=supersecretchangeinproduction
-    echo PORT=5000
+    echo JWT_SECRET=replace-with-a-long-random-secret-min-32-chars
+    echo PORT=5001
     echo INITIAL_ADMIN_EMAIL=admin@test.com
-    echo INITIAL_ADMIN_PASSWORD=admin123
+    echo INITIAL_ADMIN_PASSWORD=replace-with-a-unique-admin-password
     echo ETH_RPC_URL=http://127.0.0.1:8545
     echo ETH_CHAIN_ID=31337
     echo DOC_INTEGRITY_CONTRACT_ADDRESS=0x0000000000000000000000000000000000000000
     echo SIGNING_PRIVATE_KEY=
     echo STORAGE_ENCRYPTION_KEY=
   ) > .env
-  echo Created .env with local development defaults.
+  echo Created .env with placeholders. Set unique secrets in .env before use.
 )
 
 if exist "%ProgramFiles%\nodejs\npm.cmd" (

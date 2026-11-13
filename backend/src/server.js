@@ -61,7 +61,7 @@ async function start() {
   // Validate all critical env vars before attempting startup
   validateEnvironment();
 
-  const port = process.env.PORT || 5000;
+  const port = process.env.PORT || 5001;
 
   await connectToDatabase(process.env.MONGODB_URI);
   await seedAdmin();
@@ -77,4 +77,3 @@ start().catch((err) => {
   console.error("Failed to start server:", err);
   process.exit(1);
 });
-

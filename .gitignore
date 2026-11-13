@@ -36,6 +36,7 @@ build/Release
 
 # Dependency directories
 node_modules/
+**/node_modules/
 jspm_packages/
 
 # TypeScript v1 declaration files
@@ -71,6 +72,7 @@ typings/
 
 # Dotenv
 .env
+**/.env
 .env.test
 .env.production
 .env.local
@@ -92,6 +94,7 @@ out
 
 # vue-cli build objects
 dist/
+/frontend/dist/
 
 # Serverless directories
 .serverless/
@@ -122,8 +125,14 @@ cache/
 artifacts/
 
 # Backend uploads
+**/uploads/**
 backend/uploads/*
 !backend/uploads/.gitkeep
 
 # Backend data (DB)
 backend/data/
+*.db
+
+# Python cache files
+**/__pycache__/
+*.py[cod]

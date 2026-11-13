@@ -1,10 +1,10 @@
 const express = require("express");
-const { analyzeDocument } = require("../controllers/aiController");
+const { predictDocumentRisk } = require("../controllers/aiController");
 const { requireAuth, attachUser, requireApprovedVerifier } = require("../middleware/auth");
 const { aiAnalysisLimiter } = require("../middleware/rateLimiters");
 
 const router = express.Router();
 
-router.post("/analyze-document", requireAuth, attachUser, requireApprovedVerifier, aiAnalysisLimiter, analyzeDocument);
+router.post("/predict-risk", requireAuth, attachUser, requireApprovedVerifier, aiAnalysisLimiter, predictDocumentRisk);
 
 module.exports = router;

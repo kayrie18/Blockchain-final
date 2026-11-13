@@ -22,6 +22,7 @@ import {
 } from 'lucide-react';
 import { Card, Button, Badge } from '../components/UI';
 import { VerificationDetailsModal } from '../components/VerificationDetailsModal';
+import { QRCodeDisplay } from '../components/QRCodeDisplay';
 import { api, getBaseUrl } from '../lib/api';
 import { formatDate } from '../utils/helpers';
 import { cn } from '../lib/utils';
@@ -33,6 +34,13 @@ interface SearchPageProps {
   userRole: string;
 }
 
+interface RiskPrediction {
+  risk: 'LOW' | 'MEDIUM' | 'HIGH';
+  confidence: number;
+  probabilities: Record<'LOW' | 'MEDIUM' | 'HIGH', number>;
+  reasons: string[];
+}
+
 export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole }) => {
   const [query, setQuery] = useState('');
   const [documents, setDocuments] = useState<DocumentRecord[]>([]);
@@ -41,13 +49,19 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
   const [verificationStatuses, setVerificationStatuses] = useState<Record<string, any>>({});
   const [verifyingIds, setVerifyingIds] = useState<Set<string>>(new Set());
   const [selectedVerificationId, setSelectedVerificationId] = useState<string | null>(null);
+  const [selectedQrDocId, setSelectedQrDocId] = useState<string | null>(null);
   const [notificationMessage, setNotificationMessage] = useState('');
   const [emailHashDocument, setEmailHashDocument] = useState<DocumentRecord | null>(null);
   const [recipientEmail, setRecipientEmail] = useState('');
   const [emailMessage, setEmailMessage] = useState('');
   const [emailSending, setEmailSending] = useState(false);
   const [copiedHashId, setCopiedHashId] = useState<string | null>(null);
-  const [analysisById, setAnalysisById] = useState<Record<string, { loading?: boolean; error?: string; data?: any }>>({});
+  const [riskById, setRiskById] = useState<Record<string, { loading?: boolean; error?: string; data?: RiskPrediction }>>({});
+  // Batch selection state
+  const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(new Set());
+  const [batchEmail, setBatchEmail] = useState<{ open: boolean; recipient: string; message: string; sending: boolean }>({
+    open: false, recipient: '', message: '', sending: false,
+  });
 
   const handleSearch = async (q?: string) => {
     const searchTerm = q !== undefined ? q : query;
@@ -126,13 +140,45 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
     }
   };
 
-  const handleAnalyzeDocument = async (doc: DocumentRecord) => {
-    setAnalysisById((current) => ({ ...current, [doc.id]: { loading: true } }));
+  const handleRiskPrediction = async (doc: DocumentRecord) => {
+    setRiskById((current) => ({ ...current, [doc.id]: { loading: true } }));
     try {
-      const result = await api.post('/ai/analyze-document', { documentId: doc.id }, token);
-      setAnalysisById((current) => ({ ...current, [doc.id]: { data: result.data } }));
+      const result = await api.post('/ai/predict-risk', { documentId: doc.id }, token);
+      setRiskById((current) => ({ ...current, [doc.id]: { data: result.data } }));
     } catch (err: any) {
-      setAnalysisById((current) => ({ ...current, [doc.id]: { error: err?.message || 'AI analysis unavailable' } }));
+      setRiskById((current) => ({
+        ...current,
+        [doc.id]: { error: err?.message || 'Risk service unavailable' },
+      }));
+    }
+  };
+
+  const toggleDocSelection = (docId: string) => {
+    setSelectedDocIds(prev => {
+      const next = new Set(prev);
+      next.has(docId) ? next.delete(docId) : next.add(docId);
+      return next;
+    });
+  };
+
+  const handleBatchEmailHashes = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBatchEmail(prev => ({ ...prev, sending: true }));
+    setNotificationMessage('');
+    try {
+      const selectedDocs = documents.filter(d => selectedDocIds.has(d.id));
+      const items = selectedDocs.map(d => ({ documentId: d.id, title: d.title, sha256Hash: d.sha256Hash || '' }));
+      const result = await api.post('/documents/share-hashes', {
+        recipientEmail: batchEmail.recipient,
+        message: batchEmail.message,
+        items,
+      }, token);
+      setNotificationMessage(result.message || `SHA-256 hashes for ${items.length} documents sent successfully.`);
+      setSelectedDocIds(new Set());
+      setBatchEmail({ open: false, recipient: '', message: '', sending: false });
+    } catch (err: any) {
+      setNotificationMessage(err?.message || 'Unable to send batch SHA-256 hashes.');
+      setBatchEmail(prev => ({ ...prev, sending: false }));
     }
   };
 
@@ -239,9 +285,21 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
         ) : (
           <div className="grid gap-4">
             {documents.map((doc) => (
-              <Card key={doc.id} className="hover:shadow-xl transition-all group border-slate-100 hover:border-brand-200">
+              <Card key={doc.id} className={cn(
+                "hover:shadow-xl transition-all group border-slate-100 hover:border-brand-200",
+                selectedDocIds.has(doc.id) && "ring-2 ring-brand-500 border-brand-300"
+              )}>
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 p-2">
                   <div className="flex items-start gap-5 flex-1 min-w-0">
+                    {/* Batch Selection Checkbox */}
+                    <label className="flex items-center mt-4 shrink-0 cursor-pointer" title="Select for batch action">
+                      <input
+                        type="checkbox"
+                        className="w-4 h-4 accent-brand-600"
+                        checked={selectedDocIds.has(doc.id)}
+                        onChange={() => toggleDocSelection(doc.id)}
+                      />
+                    </label>
                     <div className="w-14 h-14 bg-slate-100 rounded-2xl flex items-center justify-center shrink-0 group-hover:bg-brand-600 group-hover:text-white transition-all duration-300">
                       <FileText size={28} />
                     </div>
@@ -278,22 +336,40 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
                           <Button
                             type="button"
                             variant="outline"
-                            disabled={analysisById[doc.id]?.loading}
-                            onClick={() => handleAnalyzeDocument(doc)}
+                            disabled={riskById[doc.id]?.loading}
+                            onClick={() => handleRiskPrediction(doc)}
                             className="h-9 px-3 gap-2 text-xs"
                           >
                             <ScanSearch size={14} />
-                            {analysisById[doc.id]?.loading ? 'Analyzing...' : 'Analyze for Anomalies'}
+                            {riskById[doc.id]?.loading ? 'Assessing...' : 'Assess Upload Risk'}
                           </Button>
-                          {analysisById[doc.id]?.error && <p role="alert" className="mt-2 text-xs text-rose-700">{analysisById[doc.id].error}</p>}
-                          {analysisById[doc.id]?.data && (
-                            <section aria-label="AI document anomaly analysis" className="mt-3 border-l-2 border-amber-500 bg-amber-50/70 px-3 py-2 text-xs text-slate-700">
-                              <p className="font-bold">AI anomaly risk: {analysisById[doc.id].data.riskLevel} · Confidence {Math.round(analysisById[doc.id].data.confidence * 100)}%</p>
-                              <ul className="mt-1 list-disc pl-4">{analysisById[doc.id].data.findings.map((finding: string, index: number) => <li key={`${index}-${finding}`}>{finding}</li>)}</ul>
-                              <p className="mt-2">{analysisById[doc.id].data.recommendation}</p>
-                              <p className="mt-1 text-slate-500">Supplemental text analysis only; SHA-256/blockchain verification remains authoritative.</p>
-                            </section>
-                          )}
+                          {riskById[doc.id]?.error && <p role="alert" className="mt-2 text-xs text-rose-700">{riskById[doc.id].error}</p>}
+                          {riskById[doc.id]?.data && (() => {
+                            const prediction = riskById[doc.id].data;
+                            const risk = prediction.risk;
+                            const riskStyle = risk === 'HIGH'
+                              ? 'border-rose-500 bg-rose-50/70 text-rose-800'
+                              : risk === 'MEDIUM'
+                                ? 'border-orange-500 bg-orange-50/70 text-orange-900'
+                                : 'border-emerald-500 bg-emerald-50/70 text-emerald-900';
+                            return (
+                              <section aria-label="Document upload risk prediction" className={`mt-3 border-l-2 px-3 py-2 text-xs rounded-r-xl ${riskStyle}`}>
+                                <p className="font-black uppercase tracking-wider">
+                                  Risk: {prediction.risk} · Confidence {Math.round(prediction.confidence * 100)}%
+                                </p>
+                                {prediction.reasons.length > 0 && (
+                                  <ul className="mt-1 list-disc pl-4 space-y-0.5">
+                                    {prediction.reasons.slice(0, 5).map((reason, index) => (
+                                      <li key={`${index}-${reason}`}>{reason}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                                <p className="mt-1 opacity-70">
+                                  Risk estimated from upload behaviour by a machine-learning model trained on simulated data.
+                                </p>
+                              </section>
+                            );
+                          })()}
                         </div>
                       )}
                     </div>
@@ -341,6 +417,16 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
                         <Mail size={16} /> Email Hash
                       </Button>
                     )}
+                    {(userRole === 'Admin' || String(doc.uploadedBy) === userId || userRole === 'Verifier') && doc.status === 'verified' && (
+                      <Button
+                        onClick={() => setSelectedQrDocId(doc.id)}
+                        variant="outline"
+                        className="h-12 px-4 gap-2 border-brand-200 text-brand-700 hover:bg-brand-50"
+                        title="Generate Verification QR"
+                      >
+                        <QrCode size={16} /> QR Code
+                      </Button>
+                    )}
                     {verificationStatuses[doc.id] && !verificationStatuses[doc.id].error && (
                       <Button 
                         onClick={() => setSelectedVerificationId(doc.id)}
@@ -357,6 +443,33 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
           </div>
         )}
       </div>
+
+      {/* Sticky batch action bar */}
+      <AnimatePresence>
+        {selectedDocIds.size > 0 && (
+          <motion.div
+            key="batch-bar"
+            initial={{ y: 80, opacity: 0 }}
+            animate={{ y: 0, opacity: 1 }}
+            exit={{ y: 80, opacity: 0 }}
+            className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 flex items-center gap-4 bg-slate-900 text-white px-6 py-4 rounded-2xl shadow-2xl border border-slate-700"
+          >
+            <span className="text-sm font-black">{selectedDocIds.size} document{selectedDocIds.size !== 1 ? 's' : ''} selected</span>
+            <Button
+              onClick={() => setBatchEmail(prev => ({ ...prev, open: true }))}
+              className="h-10 px-4 gap-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"
+            >
+              <Mail size={14} /> Email Hashes
+            </Button>
+            <button
+              onClick={() => setSelectedDocIds(new Set())}
+              className="text-slate-400 hover:text-white transition-colors text-xs font-semibold"
+            >
+              Clear
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {emailHashDocument && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => !emailSending && setEmailHashDocument(null)}>
@@ -395,6 +508,49 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
         </div>
       )}
 
+      {/* Batch email hashes modal */}
+      {batchEmail.open && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => !batchEmail.sending && setBatchEmail(prev => ({ ...prev, open: false }))}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="batch-email-title"
+            className="w-full max-w-lg space-y-5 rounded-2xl bg-white p-6 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h2 id="batch-email-title" className="text-lg font-black text-slate-900">Send SHA-256 Hashes ({selectedDocIds.size})</h2>
+              <button type="button" aria-label="Close" disabled={batchEmail.sending} onClick={() => setBatchEmail(prev => ({ ...prev, open: false }))} className="p-2 text-slate-500 hover:text-slate-900">
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-1">
+              {documents.filter(d => selectedDocIds.has(d.id)).map(d => (
+                <div key={d.id} className="flex items-center gap-2 text-xs font-mono bg-slate-50 rounded-lg px-3 py-2">
+                  <Hash size={10} className="text-brand-500 shrink-0" />
+                  <span className="font-bold text-slate-700 truncate">{d.title}</span>
+                  <span className="text-slate-400 break-all">{d.sha256Hash?.slice(0, 24)}…</span>
+                </div>
+              ))}
+            </div>
+            <form onSubmit={handleBatchEmailHashes} className="space-y-4">
+              <label className="block space-y-1 text-sm font-medium text-slate-700">
+                Recipient email
+                <input type="email" required maxLength={254} value={batchEmail.recipient} onChange={e => setBatchEmail(prev => ({ ...prev, recipient: e.target.value }))} className="w-full mt-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+              <label className="block space-y-1 text-sm font-medium text-slate-700">
+                Optional message
+                <textarea maxLength={1000} rows={3} value={batchEmail.message} onChange={e => setBatchEmail(prev => ({ ...prev, message: e.target.value }))} className="w-full mt-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              </label>
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="outline" disabled={batchEmail.sending} onClick={() => setBatchEmail(prev => ({ ...prev, open: false }))}>Cancel</Button>
+                <Button type="submit" disabled={batchEmail.sending}>{batchEmail.sending ? 'Sending...' : `Send ${selectedDocIds.size} Hash${selectedDocIds.size !== 1 ? 'es' : ''}`}</Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       <VerificationDetailsModal
         isOpen={selectedVerificationId !== null}
         onClose={() => setSelectedVerificationId(null)}
@@ -410,6 +566,21 @@ export const SearchPage: React.FC<SearchPageProps> = ({ token, userId, userRole 
           }
         }}
       />
+
+      {selectedQrDocId && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={() => setSelectedQrDocId(null)}
+        >
+          <div onClick={(e) => e.stopPropagation()} className="w-full max-w-xl">
+            <QRCodeDisplay
+              documentId={selectedQrDocId}
+              token={token}
+              onClose={() => setSelectedQrDocId(null)}
+            />
+          </div>
+        </div>
+      )}
     </motion.div>
   );
 };
